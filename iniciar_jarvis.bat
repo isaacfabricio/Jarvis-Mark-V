@@ -1,35 +1,45 @@
 @echo off
-title J.A.R.V.I.S. Mark V - Central System Launcher
-color 0B
-cd /d C:\Users\tropa\OneDrive\Documentos\JARVIS
+setlocal
+TITLE J.A.R.V.I.S. Mark V - System Initialization
+color 0a
+cls
+pushd "%~dp0"
 
-echo ======================================================
-echo    VERIFICANDO CONFIGURACOES DO SISTEMA JARVIS...
-echo ======================================================
+echo ========================================================
+echo        INICIALIZANDO SISTEMA J.A.R.V.I.S. MARK V
+echo ========================================================
 
-if not exist ".env" (
-    echo [AVISO] Arquivo .env nao encontrado. Gerando padrao...
-    echo GEMINI_API_KEY=sua_chave_aqui > .env
-    python -c "from cryptography.fernet import Fernet; print('VAULT_KEY=' + Fernet.generate_key().decode())" >> .env
-    echo JARVIS_TOKEN=token_padrao_seguro >> .env
-    echo WEATHER_API_KEY= >> .env
+if not exist .env (
+    echo [ERRO] Arquivo .env nao encontrado. Configure GEMINI_API_KEY, VAULT_KEY e JARVIS_TOKEN.
+    popd
+    pause
+    exit /b 1
 )
 
-echo.
-echo [1/3] Iniciando o Cerebro Central (FastAPI - Porta 8000)...
-start "JARVIS - Cerebro Central" cmd /k "cd /d C:\Users\tropa\OneDrive\Documentos\JARVIS && call .venv\Scripts\activate.bat && python cerebro_api.py"
+if not exist ".venv\Scripts\python.exe" (
+    echo [1/3] Criando ambiente virtual Python...
+    python -m venv .venv
+    if errorlevel 1 (
+        echo [ERRO] Nao foi possivel criar o ambiente virtual.
+        popd
+        pause
+        exit /b 1
+    )
+)
 
-echo [2/3] Iniciando o Agente Windows (Microfone, TTS e Telemetria)...
-start "JARVIS - Agente Windows" cmd /k "cd /d C:\Users\tropa\OneDrive\Documentos\JARVIS && call .venv\Scripts\activate.bat && python agente_windows.py"
+echo [2/3] Verificando dependencias do Cérebro Central...
+".venv\Scripts\python.exe" -m pip install -r requirements.txt --quiet
+if errorlevel 1 (
+    echo [ERRO] Falha ao instalar dependencias do Cérebro Central.
+    popd
+    pause
+    exit /b 1
+)
 
-echo [3/3] Iniciando a HUD Holografica (Node.js - Porta 3000)...
-start "JARVIS - HUD Holografica" cmd /k "cd /d C:\Users\tropa\OneDrive\Documentos\JARVIS\jarvis_hologram_ui && set NODE_ENV=development && set OAUTH_SERVER_URL=https://api.manus.im && pnpm exec tsx watch server/_core/index.ts"
+echo [3/3] Iniciando o Nucleo Cérebro na porta 8000...
+".venv\Scripts\python.exe" cerebro_api.py
+set EXIT_CODE=%ERRORLEVEL%
 
-echo.
-echo ======================================================
-echo  SISTEMA J.A.R.V.I.S. DISPARADO COM SUCESSO!
-echo ======================================================
-echo - Cerebro: http://localhost:8000
-echo - HUD Web: http://localhost:3000
-echo.
+popd
 pause
+exit /b %EXIT_CODE%

@@ -41,12 +41,25 @@ describe("JARVIS WebSocket protocol", () => {
     expect(normalizeWebSocketBaseUrl("https://cerebro.example/ws")).toBe("wss://cerebro.example/ws");
   });
 
-  it("builds a tokenized endpoint with URL encoding", () => {
-    expect(buildWebSocketUrl("ws://localhost:8000/ws", "alpha token")).toBe(
-      "ws://localhost:8000/ws/alpha%20token",
+  it("builds a WebSocket endpoint without placing credentials in the URL", () => {
+    expect(buildWebSocketUrl("ws://localhost:8000")).toBe("ws://localhost:8000/ws");
+    expect(buildWebSocketUrl("https://localhost:8000/ws/")).toBe("wss://localhost:8000/ws");
+    expect(buildWebSocketUrl("wss://user:pass@localhost:8000/ws?token=secret#fragment")).toBe(
+      "wss://localhost:8000/ws",
     );
-    expect(buildWebSocketUrl("", "token")).toBe("");
-    expect(buildWebSocketUrl("ws://localhost:8000/ws", "")).toBe("");
+    expect(buildWebSocketUrl("")).toBe("");
+    expect(buildWebSocketUrl("ftp://localhost:8000")).toBe("");
+  });
+
+  it("parses the authentication acknowledgement", () => {
+    expect(parseJarvisMessage(JSON.stringify({ tipo: "auth", status: "ok" }))).toEqual({
+      kind: "auth",
+      success: true,
+    });
+    expect(parseJarvisMessage(JSON.stringify({ tipo: "auth", status: "error" }))).toEqual({
+      kind: "auth",
+      success: false,
+    });
   });
 
   it("serializes a command payload and rejects blank commands", () => {

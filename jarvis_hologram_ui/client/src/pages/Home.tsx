@@ -29,14 +29,18 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   buildWebSocketUrl,
   clampTelemetryMetric,
+  deriveHttpBaseFromWs,
+  fetchClima,
   getHandshakeDetail,
   getQuickProtocolCommand,
   getVoiceErrorMessage,
   parseJarvisMessage,
   reduceJarvisStatus,
+  weatherIconEmoji,
   type HandshakeState,
   type JarvisStatus,
   type LogAuthor,
+  type WeatherState,
 } from "@shared/jarvisProtocol";
 import { transitionHudFlow } from "@shared/jarvisHudFlow";
 import { buildReconnectPlan, extractSpeechTranscript, getSpeechSynthesisSettings } from "@shared/jarvisRuntime";
@@ -246,6 +250,8 @@ export default function Home() {
   const [isListening, setIsListening] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [cidadeClima, setCidadeClima] = useState("São Paulo");
+  const [weatherState, setWeatherState] = useState<WeatherState>({ status: "idle" });
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
@@ -253,6 +259,8 @@ export default function Home() {
   const connectRef = useRef<() => void>(() => undefined);
   const speechRef = useRef<BrowserSpeechRecognition | null>(null);
   const commandRef = useRef<HTMLTextAreaElement>(null);
+  const weatherTimerRef = useRef<number | null>(null);
+
 
   useEffect(() => {
     const savedServerUrl = window.localStorage.getItem("jarvis.serverUrl");
@@ -266,6 +274,41 @@ export default function Home() {
     window.sessionStorage.setItem("jarvis.token", token);
     window.localStorage.removeItem("jarvis.token");
   }, [serverUrl, token]);
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("jarvis.cidadeClima");
+    if (saved) setCidadeClima(saved);
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("jarvis.cidadeClima", cidadeClima);
+  }, [cidadeClima]);
+
+  const loadClima = useCallback(
+    async (cidade: string) => {
+      const httpBase = deriveHttpBaseFromWs(serverUrl);
+      if (!httpBase) return;
+      setWeatherState({ status: "loading" });
+      try {
+        const data = await fetchClima(httpBase, cidade);
+        setWeatherState({ status: "ok", data });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Erro ao buscar clima.";
+        setWeatherState({ status: "error", message });
+      }
+    },
+    [serverUrl],
+  );
+
+  useEffect(() => {
+    if (!cidadeClima.trim()) return;
+    void loadClima(cidadeClima);
+    if (weatherTimerRef.current) window.clearInterval(weatherTimerRef.current);
+    weatherTimerRef.current = window.setInterval(() => void loadClima(cidadeClima), 5 * 60 * 1000);
+    return () => {
+      if (weatherTimerRef.current) window.clearInterval(weatherTimerRef.current);
+    };
+  }, [cidadeClima, loadClima]);
 
   useEffect(() => {
     const speechWindow = window as Window & {
@@ -354,8 +397,8 @@ export default function Home() {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    const websocketUrl = buildWebSocketUrl(serverUrl, token);
-    if (!websocketUrl) {
+    const websocketUrl = buildWebSocketUrl(serverUrl);
+    if (!websocketUrl || !token.trim()) {
       setConnectionState("disconnected");
       setHandshakeState("failed");
       setHandshakeDetail(getHandshakeDetail("failed"));
@@ -371,7 +414,7 @@ export default function Home() {
     setConnectionState("connecting");
     setHandshakeState("pending");
     setHandshakeDetail(getHandshakeDetail("pending"));
-    appendLog(setLogs, "SYSTEM", `Abrindo enlace seguro para ${websocketUrl.replace(token, "••••••")}.`);
+    appendLog(setLogs, "SYSTEM", `Abrindo enlace seguro para ${websocketUrl}.`);
 
     let socket: WebSocket;
     try {
@@ -386,15 +429,25 @@ export default function Home() {
 
     socketRef.current = socket;
     socket.onopen = () => {
-      reconnectAttemptRef.current = 0;
-      setConnectionState("connected");
-      setHandshakeState("verified");
-      setHandshakeDetail(getHandshakeDetail("verified"));
-      setStatus((current) => reduceJarvisStatus(current, { type: "RESET" }));
-      appendLog(setLogs, "SYSTEM", "Handshake do Cérebro Central aceito. JARVIS_TOKEN verificado.");
+      socket.send(JSON.stringify({ tipo: "auth", token: token.trim(), cliente: "hud" }));
     };
     socket.onmessage = (event) => {
       const parsed = parseJarvisMessage(event.data);
+      if (parsed.kind === "auth") {
+        if (!parsed.success) {
+          setHandshakeState("failed");
+          setHandshakeDetail(getHandshakeDetail("failed"));
+          socket.close(1008, "Authentication failed");
+          return;
+        }
+        reconnectAttemptRef.current = 0;
+        setConnectionState("connected");
+        setHandshakeState("verified");
+        setHandshakeDetail(getHandshakeDetail("verified"));
+        setStatus((current) => reduceJarvisStatus(current, { type: "RESET" }));
+        appendLog(setLogs, "SYSTEM", "Handshake do Cérebro Central aceito. JARVIS_TOKEN verificado.");
+        return;
+      }
       if (parsed.kind === "telemetry") {
         setTelemetry((current) => [
           ...current.slice(-(MAX_TELEMETRY_POINTS - 1)),
@@ -427,6 +480,12 @@ export default function Home() {
       setConnectionState("disconnected");
       setStatus((current) => reduceJarvisStatus(current, { type: "RESET" }));
       if (manualCloseRef.current || event.code === 1000) return;
+      if (event.code === 1008) {
+        setHandshakeState("failed");
+        setHandshakeDetail(getHandshakeDetail("failed"));
+        appendLog(setLogs, "SYSTEM", "Autenticação recusada pelo Cérebro Central.");
+        return;
+      }
 
       const attempt = reconnectAttemptRef.current + 1;
       reconnectAttemptRef.current = attempt;
@@ -622,7 +681,13 @@ export default function Home() {
         </section>
 
         <aside className="hud-rail hud-rail-right">
-          <div className="telemetry-header">
+          <WeatherWidget
+            weatherState={weatherState}
+            cidade={cidadeClima}
+            onCidadeChange={setCidadeClima}
+            onRefresh={() => void loadClima(cidadeClima)}
+          />
+          <div className="telemetry-header" style={{ marginTop: "24px" }}>
             <div className="rail-title"><span /> FLUXO DE TELEMETRIA</div>
             <span className="live-indicator"><i /> AO VIVO</span>
           </div>
@@ -637,8 +702,9 @@ export default function Home() {
             <div className="chart-scale"><span>−30S</span><span>AGORA</span></div>
           </div>
           <div className="telemetry-status"><Activity size={14} /><span>{timelineLabel}</span></div>
-          <div className="right-quote"><span>“</span><p>Às vezes é preciso correr antes de aprender a andar.</p><small>— ARQUIVO DO SISTEMA // 11.04</small></div>
+          <div className="right-quote"><span>"</span><p>Às vezes é preciso correr antes de aprender a andar.</p><small>— ARQUIVO DO SISTEMA // 11.04</small></div>
         </aside>
+
       </div>
 
       <section className="event-console">
@@ -665,7 +731,7 @@ export default function Home() {
           <label className="hud-field"><span><Globe2 size={13} /> URL DO SERVIDOR</span><Input value={serverUrl} onChange={(event) => setServerUrl(event.target.value)} placeholder={DEFAULT_WS_BASE} /></label>
           <label className="hud-field"><span><KeyRound size={13} /> TOKEN DE ACESSO</span><Input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder="JARVIS_TOKEN" /></label>
           <div className="drawer-actions"><Button className="connect-button" onClick={() => { connect(); setShowConnection(false); }}><Radio size={15} /> CONECTAR ENLACE</Button><Button variant="outline" className="disconnect-button" onClick={() => disconnect()}>DESCONECTAR</Button></div>
-          <div className="drawer-note"><ShieldCheck size={14} /> Expected route: <code>/ws/{"{token}"}</code></div>
+          <div className="drawer-note"><ShieldCheck size={14} /> Endpoint: <code>/ws</code> · token enviado após a conexão segura.</div>
         </div>
       </div>
     </main>
@@ -674,4 +740,95 @@ export default function Home() {
 
 function LockGlyph() {
   return <span className="lock-glyph" aria-hidden="true" />;
+}
+
+type WeatherWidgetProps = {
+  weatherState: WeatherState;
+  cidade: string;
+  onCidadeChange: (v: string) => void;
+  onRefresh: () => void;
+};
+
+function WeatherWidget({ weatherState, cidade, onCidadeChange, onRefresh }: WeatherWidgetProps) {
+  const [editMode, setEditMode] = useState(false);
+  const [draft, setDraft] = useState(cidade);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleEdit = () => {
+    setDraft(cidade);
+    setEditMode(true);
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
+
+  const handleConfirm = () => {
+    setEditMode(false);
+    if (draft.trim() && draft.trim() !== cidade) onCidadeChange(draft.trim());
+  };
+
+  return (
+    <div className="weather-card" aria-label="Widget de clima">
+      <div className="weather-card-head">
+        <div className="rail-title"><span /> SENSOR METEOROLÓGICO</div>
+        <button
+          className="weather-refresh-btn"
+          onClick={onRefresh}
+          aria-label="Atualizar clima"
+          title="Atualizar"
+        >
+          <RotateCw size={12} className={weatherState.status === "loading" ? "spin-slow" : ""} />
+        </button>
+      </div>
+
+      {editMode ? (
+        <form
+          className="weather-city-form"
+          onSubmit={(e) => { e.preventDefault(); handleConfirm(); }}
+        >
+          <input
+            ref={inputRef}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={handleConfirm}
+            className="weather-city-input"
+            placeholder="Digite a cidade..."
+            aria-label="Cidade para busca de clima"
+          />
+        </form>
+      ) : (
+        <button className="weather-city-label" onClick={handleEdit} title="Clique para alterar a cidade">
+          <Globe2 size={11} />
+          <span>{cidade}</span>
+          <ChevronDown size={10} />
+        </button>
+      )}
+
+      {weatherState.status === "idle" && (
+        <div className="weather-placeholder">Aguardando servidor...</div>
+      )}
+      {weatherState.status === "loading" && (
+        <div className="weather-placeholder">Calibrando sensores...</div>
+      )}
+      {weatherState.status === "error" && (
+        <div className="weather-error">{weatherState.message}</div>
+      )}
+      {weatherState.status === "ok" && (
+        <div className="weather-body">
+          <div className="weather-temp-row">
+            <span className="weather-icon">{weatherIconEmoji(weatherState.data.icone)}</span>
+            <span className="weather-temp">{weatherState.data.temp.toFixed(0)}<small>°C</small></span>
+          </div>
+          <div className="weather-desc">{weatherState.data.descricao}</div>
+          <div className="weather-details">
+            <div><span>SENSAÇÃO</span><b>{weatherState.data.sensacao.toFixed(0)}°C</b></div>
+            <div><span>UMIDADE</span><b>{weatherState.data.umidade}%</b></div>
+            <div><span>VENTO</span><b>{weatherState.data.vento_kmh} km/h</b></div>
+            <div><span>MÍN / MÁX</span><b>{weatherState.data.temp_min.toFixed(0)}° / {weatherState.data.temp_max.toFixed(0)}°</b></div>
+          </div>
+          <div className="weather-footer">
+            ATUALIZADO {new Date(weatherState.data.atualizado_em * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

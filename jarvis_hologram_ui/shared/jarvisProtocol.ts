@@ -37,6 +37,7 @@ export type CoreEvent =
   | { type: "RESET" };
 
 export type ParsedJarvisMessage =
+  | { kind: "auth"; success: boolean }
   | { kind: "telemetry"; cpu: number; ram: number }
   | { kind: "event"; author: LogAuthor; message: string; status?: JarvisStatus; shouldReturnToStandby: boolean }
   | { kind: "invalid"; message: string };
@@ -80,11 +81,23 @@ export function normalizeWebSocketBaseUrl(value: string): string {
   return trimmed.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
 }
 
-export function buildWebSocketUrl(baseUrl: string, token: string): string {
+export function buildWebSocketUrl(baseUrl: string): string {
   const normalizedBase = normalizeWebSocketBaseUrl(baseUrl);
-  const normalizedToken = encodeURIComponent(token.trim());
-  if (!normalizedBase || !normalizedToken) return "";
-  return `${normalizedBase}/${normalizedToken}`;
+  if (!normalizedBase) return "";
+  try {
+    const url = new URL(normalizedBase);
+    if (url.protocol !== "ws:" && url.protocol !== "wss:") return "";
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    if (!url.pathname.replace(/\/+$/, "").endsWith("/ws")) {
+      url.pathname = `${url.pathname.replace(/\/+$/, "")}/ws`;
+    }
+    return url.toString().replace(/\/$/, "");
+  } catch {
+    return "";
+  }
 }
 
 export function clampTelemetryMetric(value: unknown): number {
@@ -96,6 +109,9 @@ export function clampTelemetryMetric(value: unknown): number {
 export function parseJarvisMessage(data: string): ParsedJarvisMessage {
   try {
     const payload = JSON.parse(data) as Record<string, unknown>;
+    if (payload.tipo === "auth") {
+      return { kind: "auth", success: payload.status === "ok" };
+    }
     if (payload.tipo === "telemetria") {
       return {
         kind: "telemetry",
@@ -127,4 +143,52 @@ export function serializeCommand(command: string): string {
   const normalized = command.trim();
   if (!normalized) return "";
   return JSON.stringify({ tipo: "comando", comando: normalized });
+}
+
+// ── Clima ────────────────────────────────────────────────────────────────────
+
+export type WeatherData = {
+  cidade: string;
+  pais: string;
+  temp: number;
+  sensacao: number;
+  temp_min: number;
+  temp_max: number;
+  umidade: number;
+  descricao: string;
+  icone: string;
+  vento_kmh: number;
+  visibilidade_km: number;
+  atualizado_em: number;
+};
+
+export type WeatherState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ok"; data: WeatherData }
+  | { status: "error"; message: string };
+
+/** Deriva a URL HTTP base a partir da URL WebSocket usada pela HUD. */
+export function deriveHttpBaseFromWs(wsBaseUrl: string): string {
+  return wsBaseUrl.trim().replace(/^ws:/i, "http:").replace(/^wss:/i, "https:").replace(/\/ws\/?$/, "");
+}
+
+/** Busca dados de clima via endpoint REST do Cérebro Central. */
+export async function fetchClima(httpBase: string, cidade: string): Promise<WeatherData> {
+  if (!httpBase || !cidade.trim()) throw new Error("URL ou cidade inválidos.");
+  const url = `${httpBase}/api/clima/${encodeURIComponent(cidade.trim())}`;
+  const resp = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const json = (await resp.json()) as Record<string, unknown>;
+  if (!resp.ok) throw new Error(typeof json.error === "string" ? json.error : "Erro desconhecido.");
+  return json as unknown as WeatherData;
+}
+
+/** Ícone emoji aproximado com base no código OpenWeatherMap. */
+export function weatherIconEmoji(iconCode: string): string {
+  const id = iconCode.replace(/[dn]$/, "");
+  const map: Record<string, string> = {
+    "01": "☀️", "02": "⛅", "03": "☁️", "04": "☁️",
+    "09": "🌧️", "10": "🌦️", "11": "⛈️", "13": "❄️", "50": "🌫️",
+  };
+  return map[id] ?? "🌡️";
 }

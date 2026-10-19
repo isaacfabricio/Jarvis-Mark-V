@@ -33,6 +33,13 @@ pip install -r requirements.txt
 python cerebro_api.py
 ```
 
+Se também for executar o agente de voz do Windows, instale as dependências adicionais antes de iniciar `agente_windows.py`:
+
+```powershell
+pip install -r requirements-agent.txt
+python agente_windows.py
+```
+
 ---
 
 ## Passo 3: Instalar e Iniciar a HUD Holográfica (Frontend Node.js)
@@ -59,7 +66,9 @@ O terminal exibirá a URL local (geralmente `http://localhost:3000`). Abra essa 
 2. Clique no ícone de **Configurações (Engrenagem)** no topo direito.
 3. Insira o endereço WebSocket do seu backend (ex: `ws://127.0.0.1:8000/ws`) [4].
 4. Insira o seu **JARVIS_TOKEN** de acesso [4].
-5. Clique em **CONNECT UPLINK** [4].
+5. Clique em **CONNECT UPLINK** [4]. A HUD envia o token no primeiro quadro de autenticação, após abrir o WebSocket.
+
+Para conexões remotas, use `wss://` através de um proxy TLS; não exponha o WebSocket sem criptografia fora da máquina local.
 
 ---
 

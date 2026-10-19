@@ -9,7 +9,7 @@ import psutil
 from dotenv import load_dotenv
 
 load_dotenv()
-TOKEN_SECRETO = os.getenv("JARVIS_TOKEN", "token_padrao_seguro")
+TOKEN_SECRETO = os.getenv("JARVIS_TOKEN")
 SERVIDOR_URL = os.getenv("JARVIS_SERVER_URL", "ws://127.0.0.1:8000")
 
 async def reproduzir_audio(texto: str):
@@ -88,7 +88,10 @@ async def escutar_usuario(websocket):
         await asyncio.sleep(0.5)
 
 async def main():
-    url = f"{SERVIDOR_URL}/ws/{TOKEN_SECRETO}"
+    if not TOKEN_SECRETO:
+        raise RuntimeError("JARVIS_TOKEN deve estar configurado no ambiente ou no arquivo .env.")
+    base_url = SERVIDOR_URL.rstrip("/")
+    url = base_url if base_url.endswith("/ws") else f"{base_url}/ws"
     tentativa = 0
     
     print("\n" + "="*50)
@@ -98,8 +101,12 @@ async def main():
     while True:
         try:
             tentativa += 1
-            print(f"🔄 Conectando ao Cérebro Central (Tentativa {tentativa})... [{url}]")
+            print(f"🔄 Conectando ao Cérebro Central (Tentativa {tentativa})...")
             async with websockets.connect(url) as websocket:
+                await websocket.send(json.dumps({"tipo": "auth", "token": TOKEN_SECRETO, "cliente": "agente"}))
+                resposta_auth = json.loads(await asyncio.wait_for(websocket.recv(), timeout=10))
+                if resposta_auth.get("tipo") != "auth" or resposta_auth.get("status") != "ok":
+                    raise PermissionError("Autenticação recusada pelo Cérebro Central.")
                 print("✅ Conectado ao Cérebro Central com Sucesso!")
                 tentativa = 0 # Reseta contador ao conectar
                 await asyncio.gather(
