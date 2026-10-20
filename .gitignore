@@ -1,5 +1,7 @@
 .venv/
 .env
 vault_jarvis/
+/raw/
+/wiki/
 __pycache__/
 *.py[cod]

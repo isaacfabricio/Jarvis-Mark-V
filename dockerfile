@@ -6,6 +6,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY cerebro_api.py .
+COPY knowledge_curator.py .
 COPY frontend/ frontend/
 
 EXPOSE 8000
