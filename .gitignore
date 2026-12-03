@@ -13,7 +13,7 @@ vault_jarvis/
 /wiki/
 data/etl_results/
 data/datasets/
-.replit-scaffold/
+.replit-scaffold/                   
 .replit-scaffold-git/
 /.venv_backup/
 
