@@ -1,0 +1,5 @@
+﻿2026-12-13T10:01:12Z api-gateway 401 Unauthorized request from 192.168.1.45 on /api/tasks
+2026-12-13T10:02:05Z worker-node Connection refused to redis://127.0.0.1:6379
+2026-12-13T10:03:19Z auth-service Invalid token attempt from 10.0.0.88
+2026-12-13T10:04:41Z web-edge GET /../../etc/passwd from 203.0.113.19
+2026-12-13T10:05:10Z app-core Healthcheck OK (200)

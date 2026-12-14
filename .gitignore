@@ -17,3 +17,5 @@ data/datasets/
 .replit-scaffold-git/
 /.venv_backup/
 
+_external/
+.harness/health_state.json

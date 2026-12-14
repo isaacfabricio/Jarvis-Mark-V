@@ -3,7 +3,7 @@
 Este arquivo insere src/ no PYTHONPATH para facilitar execução durante
 o desenvolvimento. Use assim:
 
-  export GEMINI_API_KEY="sua_chave_aqui"
+# export GEMINI_API_KEY="sua_chave_aqui"
   pip install -r requirements.txt
   python jarvis.py listen
 
