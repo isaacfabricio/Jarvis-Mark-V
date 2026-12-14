@@ -801,3 +801,56 @@ async def post_ciso_diagnostic_bundle(payload: CisoDiagnosticRequest) -> dict:
         "requested_topic": payload.topic,
         "bundle": bundle,
     }
+
+
+# --- JARVIS MODEL ROUTING ENDPOINT ---
+from fastapi import Header, HTTPException
+from pydantic import BaseModel, Field
+import hmac as _jarvis_hmac
+import os as _jarvis_os
+from app.services.generation_router import default_model_candidates, generate_response_with_routing
+
+
+class ModelRoutePreviewRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    mode: str = Field(default="chat", max_length=32)
+    candidates: list[str] | None = None
+
+
+def _verify_jarvis_bearer(authorization: str | None) -> None:
+    expected = _jarvis_os.getenv("JARVIS_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="JARVIS_TOKEN nao configurado.")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Token ausente ou invalido.")
+    provided = authorization.removeprefix("Bearer ").strip()
+    if not _jarvis_hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="Token ausente ou invalido.")
+
+
+@app.post("/api/model/route-preview")
+def model_route_preview(
+    payload: ModelRoutePreviewRequest,
+    authorization: str | None = Header(default=None),
+):
+    _verify_jarvis_bearer(authorization)
+    candidates = payload.candidates or default_model_candidates()
+
+    def _dry_run_provider(model_id: str, prompt: str, profile) -> str:
+        return f"dry-run:{model_id}:{profile.mode}"
+
+    res = generate_response_with_routing(
+        prompt=payload.prompt,
+        mode=payload.mode,
+        candidates=candidates,
+        provider_call=_dry_run_provider,
+    )
+    return {
+        "model_used": res.model_used,
+        "mode": res.mode,
+        "temperature": res.temperature,
+        "top_p": res.top_p,
+        "max_tokens": res.max_tokens,
+        "candidates": candidates,
+        "preview": res.content,
+    }
